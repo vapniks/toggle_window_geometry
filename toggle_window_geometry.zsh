@@ -9,7 +9,12 @@ usage() {
   less -FEXR <<'HELP'
 Usage: toggle_window_geometry.zsh [--no-toggle] [xdotool search options] PATTERN -- X1,Y1:W1xH1:PROPS X2,Y2:W2xH2:PROPS ...
 
-Toggle the geometry of a window between the list of geometries provided on the command line, and optionally set window properties. 
+Toggle the geometry of a window between the list of geometries provided on the command line, and optionally set window properties.
+
+Options coming before -- are passed to "xdotool search" to identify the window to resize.
+If xdotool returns more than one window ID, then the first one is used.
+You must quote anchor chars (e.g. ^ & $) in the window PATTERN, e.g. \^xterm\$
+
 Each geometry takes the form X,Y:WxH or X,Y or WxH, where X & Y define the location of the top left
 corner of the window, and WxH defines the width & height. Missing values (e.g. for X,Y or WxH forms)
 will be replaced with values matching the current state of the selected window. 
@@ -28,46 +33,47 @@ properties of the nearest match are found, and only the window properties are ap
 If no geometries are provided on the command line then 100%x100% & 100%x50% are used, 
 i.e. toggle between full size & half height windows.
 
-Options coming before -- are passed to "xdotool search" to identify the window to resize.
-If xdotool returns more than one window ID, then the first one is used.
-You must quote anchor chars (e.g. ^ & $) in the window PATTERN, e.g. \^xterm\$
-
 Example: toggle_window_geometry.zsh --onlyvisible --class \^xterm -- 50%x50% 100%x50% 100%x100%
 HELP
 }
 
 if [[ "${@[(I)-h|--help]}" -gt 0 ]]; then usage; exit; fi
 
-local searchopts notoggle breakidx="${@[(I)--]}"
+local breakidx="${@[(I)--]}"
+local -i notoggle=0
 local -a geometries searchopts
-if [[ $breakidx -gt 0 ]]; then
-    if [[ $@ == *--no-toggle* ]]; then
-	notoggle=1
+if ((breakidx==0)); then # if there is no -- then we only have search options
+    set -A geometries ${defaultgeoms[@]}
+    searchopts=("${@}")
+elif ((breakidx>1)); then # if there is a -- it cannot occur as the first arg since we need search options
+    searchopts=("${@[1,breakidx-1]}")
+    geometries=("${@[((${@[(I)--]}+1)),${#@}]}")
+    if [[ ${#geometries} == 0 ]]; then
+	set -A geometries ${defaultgeoms[@]}
     fi
-    searchopts=("${(z)${${@[1,((${@[(I)--]}-1))]}//--no-toggle}}")
 else
     usage
-    exit
+    exit 1
 fi
 if ! command -v xdotool >/dev/null; then
     print -u2 "xdotool not found!"
-    exit
+    exit 1
 fi
 if ! command -v wmctrl >/dev/null; then
     print -u2 "wmctrl not found!"
-    exit
+    exit 1
 fi
-geometries=("${@[((${@[(I)--]}+1)),${#@}]}")
-if [[ ${#geometries} == 0 ]]; then
-    set -A geometries ${defaultgeoms[@]}
+if (( ${searchopts[(I)--no-toggle]} )); then
+    notoggle=1
+    searchopts=("${(@)searchopts:#--no-toggle}")
 fi
 
 local winid currdims screendims
 # get first window ID returned by xdotool
-winid="${$(xdotool search ${searchopts[@]})//[[:space:]]##*}"
+winid=${$(xdotool search "${searchopts[@]}")//[[:space:]]##*}
 if [[ $? -gt 0 || -z $winid ]]; then
     print -u2 "Unable to find window with: xdotool search ${searchopts}"
-    exit
+    exit 1
 fi
 currdims=("${(f)$(xdotool getwindowgeometry $winid)}")
 screendims="$(xdotool getdisplaygeometry)"
@@ -83,12 +89,12 @@ geomx() {
     if [[ ${1} == (#s)([-0-9%]##),([-0-9%]##)* ]]; then
 	local dim="${1//(#s)(#b)([-0-9%]##),([-0-9%]##)*/${match[1]}}"
 	if [[ $dim == *%* ]]; then
-	    print "$((${dim//\%}*screenwidth/100))"
+	    print -r -- "$((${dim//\%}*screenwidth/100))"
 	else
-	    print "${dim}"
+	    print -r -- "${dim}"
 	fi
     else
-	print "${currx}"
+	print -r -- "${currx}"
     fi
 }
 
@@ -96,12 +102,12 @@ geomy() {
     if [[ ${1} == (#s)([-0-9%]##),([-0-9%]##)* ]]; then
 	local dim="${1//(#s)(#b)([-0-9%]##),([-0-9%]##)*/${match[2]}}"
 	if [[ $dim == *%* ]]; then
-	    print "$((${dim//\%}*screenheight/100))"
+	    print -r -- "$((${dim//\%}*screenheight/100))"
 	else
-	    print "${dim}"
+	    print -r -- "${dim}"
 	fi
     else
-	print "${curry}"
+	print -r -- "${curry}"
     fi
 }
 
@@ -109,12 +115,12 @@ geomwidth() {
     if [[ ${1} == *([0-9%]##)x([0-9%]##)* ]]; then
     local dim="${1//(#s)([-0-9%]##,[-0-9%]##:)(#c0,1)(#b)([0-9%]##)x([0-9%]##)*/${match[1]}}" 
 	if [[ $dim == *%* ]]; then
-	    print "$((${dim//\%}*screenwidth/100))"
+	    print -r -- "$((${dim//\%}*screenwidth/100))"
 	else
-	    print "${dim}"
+	    print -r -- "${dim}"
 	fi
     else
-	print "${currwidth}"
+	print -r -- "${currwidth}"
     fi
 }
 
@@ -122,45 +128,48 @@ geomheight() {
     if [[ ${1} == *([0-9%]##)x([0-9%]##)* ]]; then 
 	local dim="${1//(#s)([-0-9%]##,[-0-9%]##:)(#c0,1)(#b)([0-9%]##)x([0-9%]##)*/${match[2]}}" 
 	if [[ $dim == *%* ]]; then
-	    print "$((${dim//\%}*screenheight/100))"
+	    print -r -- "$((${dim//\%}*screenheight/100))"
 	else
-	    print "${dim}"
+	    print -r -- "${dim}"
 	fi
     else
-	print "${currheight}"
+	print -r -- "${currheight}"
     fi
 }
 
 winprops() {
     if [[ ${1} == *:[a-z_,:]## ]]; then
-	local props="${1//(#s)(#b)[0-9,:%x]##([a-z_,:]#)(#e)/${match[1]}}"
+	local props=${(M)1%%(add|remove|toggle),*}
 	if [[ $props == ((add|remove|toggle)(,[a-z_]##)(#c1,2):#)## ]]; then
-	    print "${props}"
+	    print -r -- "${props}"
 	else
-	    print ""
+	    print -r -- ""
 	fi
     fi
 }
 
 # get index of geometry closest to current window 
-local i geom best dist mindist=$((2*(screenwidth**2+screenheight**2)))
+local i geom dist best mindist=$((2*(screenwidth**2+screenheight**2)))
+local xy='(-|)[0-9]##(%|),(-|)[0-9]##(%|)'
+local wh='[0-9]##(%|)x[0-9]##(%|)'
+local pr='(add|remove|toggle),[a-z_]##(,[a-z_]##|)'
 foreach i ({1..${#geometries}}) {
     geom=${geometries[$i]}
-    if [[ ${geom} == *([-0-9%]##,[-0-9%]##|[0-9%]##x[0-9%]##)* ]]; then
+    if [[ $geom == (${~xy}|${~wh}|${~xy}:${~wh})(:${~pr})# ]]; then    
 	dist=$((((currx-($(geomx ${geom})))**2+(curry-($(geomy ${geom})))**2+(currwidth-$(geomwidth ${geom}))**2+(currheight-$(geomheight ${geom}))**2)))
-	if ((dist < mindist)); then
+	if ((i==1||dist<mindist)); then
 	    mindist=${dist}
 	    best=${i}
 	fi
     else
 	print -u2 "Invalid geometry: ${geom}"
-	exit
+	exit 1
     fi
 }
 
 # get geometry of next window (or current one if --no-toggle was used)
 local newgeom 
-if [[ $notoggle == 1 ]]; then
+if ((notoggle==1)); then
     newgeom=${geometries[${best}]}
 else
     if ((best==${#geometries})); then
@@ -169,7 +178,15 @@ else
     newgeom=${geometries[((best+1))]}
 fi
 
-if [[ $notoggle != 1 ]]; then
+# set window properties: removals first, so the WM can't restore
+# a saved geometry over the top of our resize
+local -a props=(${(s/:/)$(winprops ${newgeom})})
+local prop
+for prop in ${(M)props:#remove,*}; do
+    wmctrl -i -r ${winid} -b ${prop}
+done
+
+if ((notoggle!=1)); then
     local newx newy newwidth newheight     
     newx=$(geomx ${newgeom})
     newy=$(geomy ${newgeom})
@@ -180,13 +197,9 @@ if [[ $notoggle != 1 ]]; then
     xdotool windowsize --sync ${winid} ${newwidth} ${newheight}
 fi
 
-# set window properties
-local -a props=(${(s/:/)$(winprops ${newgeom})})
-local prop
-for prop in $props; do
-    if [[ -n $prop ]]; then
-	wmctrl -i -r ${winid} -b ${prop}
-    fi
+# set non-removal window properties
+for prop in ${props:#remove,*}; do
+    wmctrl -i -r ${winid} -b ${prop}
 done
 
 # For debugging:
